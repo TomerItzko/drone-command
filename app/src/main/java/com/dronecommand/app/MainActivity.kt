@@ -18,6 +18,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.font.FontWeight
 
@@ -113,12 +115,30 @@ private fun FleetScreen(fleet:List<Aircraft>, save:(List<Aircraft>)->Unit) {
  var editing by remember { mutableStateOf(false) }
  var draft by remember { mutableStateOf(List(fields.size){""}) }
  var deleting by remember { mutableStateOf(false) }
+ var advanced by remember { mutableStateOf(false) }
+ var configMenu by remember { mutableStateOf(false) }
  val aircraft=fleet.firstOrNull{it.id==selected}
  BackHandler(editing || selected!=null) { if(editing) editing=false else selected=null }
  if(editing) {
   Text(if(aircraft==null) "REGISTER AIRCRAFT" else "EDIT AIRCRAFT",color=teal,fontWeight=FontWeight.Bold)
-  fields.forEachIndexed { i,label ->
-   OutlinedTextField(value=draft[i],onValueChange={ value -> draft=draft.toMutableList().apply{set(i,value)} },label={Text(label)},modifier=Modifier.fillMaxWidth(),singleLine=i!=fields.lastIndex)
+  Text("Start with a name and aircraft type. Everything else is optional.",fontSize=13.sp)
+  OutlinedTextField(value=draft[0],onValueChange={v->draft=draft.toMutableList().apply{set(0,v)}},label={Text("Aircraft name *")},placeholder={Text("e.g. Survey drone")},modifier=Modifier.fillMaxWidth(),singleLine=true)
+  Box {
+   OutlinedButton(onClick={configMenu=true},modifier=Modifier.fillMaxWidth()) { Text(draft[1].ifBlank{"Choose aircraft type"}+"  ▾") }
+   DropdownMenu(expanded=configMenu,onDismissRequest={configMenu=false}) {
+    listOf("Quadcopter","Hexacopter","Octocopter","Tricopter","Fixed wing","VTOL","Helicopter","Other").forEach { type ->
+     DropdownMenuItem(text={Text(type)},onClick={draft=draft.toMutableList().apply{set(1,type)};configMenu=false})
+    }
+   }
+  }
+  listOf(2,4,10,11).forEach { i ->
+   OutlinedTextField(value=draft[i],onValueChange={v->draft=draft.toMutableList().apply{set(i,v)}},label={Text(fields[i])},modifier=Modifier.fillMaxWidth(),singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=if(i==4) KeyboardType.Decimal else KeyboardType.Text))
+  }
+  OutlinedButton(onClick={advanced=!advanced},modifier=Modifier.fillMaxWidth()) { Text(if(advanced) "Hide advanced specifications" else "+ Advanced specifications (optional)") }
+  if(advanced) {
+   listOf(3,5,6,7,8,9,12).forEach { i ->
+    OutlinedTextField(value=draft[i],onValueChange={v->draft=draft.toMutableList().apply{set(i,v)}},label={Text(fields[i])},modifier=Modifier.fillMaxWidth(),singleLine=i!=12,keyboardOptions=KeyboardOptions(keyboardType=if(i==5||i==7) KeyboardType.Decimal else KeyboardType.Text))
+   }
   }
   val valid=draft[0].isNotBlank() && listOf(4,5,7).all { i -> draft[i].isBlank() || draft[i].toDoubleOrNull()?.let{it.isFinite() && it>0}==true }
   Text("Name required. Numeric specifications must be positive numbers.",fontSize=12.sp)
@@ -140,13 +160,13 @@ private fun FleetScreen(fleet:List<Aircraft>, save:(List<Aircraft>)->Unit) {
     }
    }
   }
-  Button(onClick={draft=aircraft.values;editing=true},modifier=Modifier.fillMaxWidth()) { Text("Edit aircraft") }
+  Button(onClick={draft=aircraft.values;advanced=false;editing=true},modifier=Modifier.fillMaxWidth()) { Text("Edit aircraft") }
   OutlinedButton(onClick={deleting=true}) { Text("Delete aircraft",color=MaterialTheme.colorScheme.error) }
   TextButton(onClick={selected=null}) { Text("Back to fleet") }
   if(deleting) AlertDialog(onDismissRequest={deleting=false},title={Text("Delete aircraft?")},text={Text("This removes the saved aircraft profile.")},confirmButton={TextButton(onClick={save(fleet.filter{it.id!=aircraft.id});selected=null;deleting=false}){Text("Delete")}},dismissButton={TextButton(onClick={deleting=false}){Text("Cancel")}})
  } else {
   Text(fleet.size.toString()+" REGISTERED AIRCRAFT",color=teal,fontSize=12.sp)
-  Button(onClick={selected=null;draft=List(fields.size){""};editing=true},modifier=Modifier.fillMaxWidth()) { Text("+ Register aircraft") }
+  Button(onClick={selected=null;draft=List(fields.size){""};advanced=false;editing=true},modifier=Modifier.fillMaxWidth()) { Text("+ Register aircraft") }
   if(fleet.isEmpty()) Text("Your fleet is empty. Register your first aircraft to get started.")
   fleet.forEach { item ->
    Card(Modifier.fillMaxWidth().clickable{selected=item.id},colors=CardDefaults.cardColors(containerColor=panel)) {
