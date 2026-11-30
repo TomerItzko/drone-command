@@ -97,6 +97,7 @@ class MainActivity : ComponentActivity() {
 }
 
 private val fields = listOf("Aircraft name","Configuration","Manufacturer / model","Serial number","Takeoff weight (kg)","Wingspan (cm)","Motor model","Motor KV","Propellers","ESC model","Flight controller","Battery configuration","Notes")
+private val fieldHelp = listOf("A nickname you can recognize, e.g. Survey drone.","Select the aircraft layout, e.g. Hexacopter.","Brand and model, e.g. DJI Mini 4 Pro or Custom build.","Serial number printed on the aircraft or registration label.","Total ready-to-fly weight including battery and payload, in kilograms, e.g. 6.0.","Overall wingspan or maximum rotor-to-rotor span in centimeters, e.g. 106.","Motor brand and model, e.g. Multistar 5008.","Motor speed rating in RPM per volt, e.g. 330. Not motor RPM.","Propeller diameter × pitch in inches, e.g. 17 × 5.5.","Electronic speed controller brand, model and current rating, e.g. Hobbywing 40A.","Autopilot or flight controller model, e.g. Pixhawk.","Battery cell count and capacity, e.g. 6S 10000 mAh.","Any useful details, modifications or observations.")
 private data class Aircraft(val id:String, val values:List<String>) {
  fun json()=JSONObject().put("id",id).put("values",JSONArray(values))
 }
@@ -121,8 +122,9 @@ private fun FleetScreen(fleet:List<Aircraft>, save:(List<Aircraft>)->Unit) {
  BackHandler(editing || selected!=null) { if(editing) editing=false else selected=null }
  if(editing) {
   Text(if(aircraft==null) "REGISTER AIRCRAFT" else "EDIT AIRCRAFT",color=teal,fontWeight=FontWeight.Bold)
-  Text("Start with a name and aircraft type. Everything else is optional.",fontSize=13.sp)
-  OutlinedTextField(value=draft[0],onValueChange={v->draft=draft.toMutableList().apply{set(0,v)}},label={Text("Aircraft name *")},placeholder={Text("e.g. Survey drone")},modifier=Modifier.fillMaxWidth(),singleLine=true)
+  Text("Only the aircraft name is required. Leave unknown specifications blank.",fontSize=13.sp)
+  OutlinedTextField(value=draft[0],onValueChange={v->draft=draft.toMutableList().apply{set(0,v)}},label={Text("Aircraft name *")},placeholder={Text("e.g. Survey drone")},supportingText={Text(fieldHelp[0])},modifier=Modifier.fillMaxWidth(),singleLine=true)
+  Text(fieldHelp[1],fontSize=12.sp,color=Color(0xFF9CAAB9))
   Box {
    OutlinedButton(onClick={configMenu=true},modifier=Modifier.fillMaxWidth()) { Text(draft[1].ifBlank{"Choose aircraft type"}+"  ▾") }
    DropdownMenu(expanded=configMenu,onDismissRequest={configMenu=false}) {
@@ -132,12 +134,12 @@ private fun FleetScreen(fleet:List<Aircraft>, save:(List<Aircraft>)->Unit) {
    }
   }
   listOf(2,4,10,11).forEach { i ->
-   OutlinedTextField(value=draft[i],onValueChange={v->draft=draft.toMutableList().apply{set(i,v)}},label={Text(fields[i])},modifier=Modifier.fillMaxWidth(),singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=if(i==4) KeyboardType.Decimal else KeyboardType.Text))
+   OutlinedTextField(value=draft[i],onValueChange={v->draft=draft.toMutableList().apply{set(i,v)}},label={Text(fields[i])},supportingText={Text(fieldHelp[i])},modifier=Modifier.fillMaxWidth(),singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=if(i==4) KeyboardType.Decimal else KeyboardType.Text))
   }
   OutlinedButton(onClick={advanced=!advanced},modifier=Modifier.fillMaxWidth()) { Text(if(advanced) "Hide advanced specifications" else "+ Advanced specifications (optional)") }
   if(advanced) {
    listOf(3,5,6,7,8,9,12).forEach { i ->
-    OutlinedTextField(value=draft[i],onValueChange={v->draft=draft.toMutableList().apply{set(i,v)}},label={Text(fields[i])},modifier=Modifier.fillMaxWidth(),singleLine=i!=12,keyboardOptions=KeyboardOptions(keyboardType=if(i==5||i==7) KeyboardType.Decimal else KeyboardType.Text))
+    OutlinedTextField(value=draft[i],onValueChange={v->draft=draft.toMutableList().apply{set(i,v)}},label={Text(fields[i])},supportingText={Text(fieldHelp[i])},modifier=Modifier.fillMaxWidth(),singleLine=i!=12,keyboardOptions=KeyboardOptions(keyboardType=if(i==5||i==7) KeyboardType.Decimal else KeyboardType.Text))
    }
   }
   val valid=draft[0].isNotBlank() && listOf(4,5,7).all { i -> draft[i].isBlank() || draft[i].toDoubleOrNull()?.let{it.isFinite() && it>0}==true }
