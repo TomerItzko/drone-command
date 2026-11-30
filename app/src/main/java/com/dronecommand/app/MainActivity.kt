@@ -73,6 +73,8 @@ class MainActivity : ComponentActivity() {
          }
         }
        }
+      } else if(page=="Batteries" || page=="Inventory") {
+       key(page) { StockScreen(page,prefs,fleet) }
       } else if(page=="Fleet") {
        FleetScreen(fleet, ::saveFleet)
       } else if(page=="Settings") {
@@ -181,4 +183,75 @@ private fun FleetScreen(fleet:List<Aircraft>, save:(List<Aircraft>)->Unit) {
    }
   }
  }
+}
+
+@Composable
+private fun StockScreen(page:String,prefs:android.content.SharedPreferences,fleet:List<Aircraft>) {
+ val battery=page=="Batteries"
+ val labels=if(battery) listOf("Battery name","Chemistry","Cells","Capacity (mAh)","C-rating","Charge cycles","Condition","Aircraft","Notes") else listOf("Part name","Category","Quantity","Low stock threshold","Notes")
+ val help=if(battery) listOf("Unique label on your pack, e.g. Pack 01.","Choose the chemistry printed on the pack.","Number of cells in series, e.g. 6 for 6S.","Rated capacity printed on the label, e.g. 10000.","Discharge rating printed on the pack, e.g. 25.","Number of completed charge cycles.","Your own visual and performance assessment.","Optional aircraft assignment.","Record damage, measurements or other observations.") else listOf("Name of the spare component.","Choose the component type.","Number of usable spares currently available.","Warn when quantity is at or below this number.","Model, dimensions or compatibility details.")
+ val storageKey=if(battery)"batteries_v1" else "inventory_v1"
+ var records by remember { mutableStateOf(runCatching { val arr=JSONArray(prefs.getString(storageKey,"[]") ?: "[]"); List(arr.length()){i-> val row=arr.getJSONArray(i); List(labels.size){row.optString(it,"")} } }.getOrDefault(emptyList())) }
+ fun persist(items:List<List<String>>) { records=items; prefs.edit().putString(storageKey,JSONArray().apply{items.forEach{put(JSONArray(it))}}.toString()).apply() }
+ var edit by remember { mutableStateOf<Int?>(null) }
+ var draft by remember { mutableStateOf(List(labels.size){""}) }
+ var remove by remember { mutableStateOf<Int?>(null) }
+ var menu by remember { mutableStateOf(-1) }
+ BackHandler(edit!=null){edit=null}
+ if(edit!=null) {
+  Text(if(edit==-1)"ADD RECORD" else "EDIT RECORD",color=teal)
+  labels.forEachIndexed { i,label ->
+   val options=when {
+    battery && i==1 -> listOf("LiPo","LiHV","Li-ion","LiFePO4","Other")
+    battery && i==6 -> listOf("Not assessed","Good","Monitor","Retire")
+    battery && i==7 -> listOf("Unassigned")+fleet.map{it.id}
+    !battery && i==1 -> listOf("Propeller","Motor","ESC","Frame","Electronics","Connector","Fastener","Other")
+    else -> emptyList()
+   }
+   if(options.isNotEmpty()) {
+    Text(label,color=teal,fontSize=12.sp)
+    fun display(v:String)=if(battery&&i==7) fleet.firstOrNull{it.id==v}?.values?.get(0) ?: if(v=="Unassigned"||v.isBlank())"Unassigned" else "Aircraft removed" else v
+    Box {
+     OutlinedButton(onClick={menu=i},modifier=Modifier.fillMaxWidth()){Text(display(draft[i]).ifBlank{"Choose "+label}+" ▾")}
+     DropdownMenu(expanded=menu==i,onDismissRequest={menu=-1}){options.forEach{v->DropdownMenuItem(text={Text(display(v))},onClick={draft=draft.toMutableList().apply{set(i,v)};menu=-1})}}
+    }
+    Text(help[i],fontSize=12.sp)
+   } else {
+    val numeric=if(battery)i in 2..5 else i in 2..3
+    OutlinedTextField(value=draft[i],onValueChange={v->draft=draft.toMutableList().apply{set(i,v)}},label={Text(label)},supportingText={Text(help[i])},modifier=Modifier.fillMaxWidth(),keyboardOptions=KeyboardOptions(keyboardType=if(numeric)KeyboardType.Number else KeyboardType.Text))
+   }
+  }
+  val numericValid=if(battery) (2..5).all{i->draft[i].isBlank() || draft[i].toIntOrNull()?.let{if(i==5)it>=0 else it>0}==true} else (2..3).all{i->draft[i].toIntOrNull()?.let{it>=0}==true}
+  Button(enabled=draft[0].isNotBlank()&&numericValid,onClick={val index=edit ?: -1; val item=draft.map{it.trim()};persist(if(index<0)records+listOf(item) else records.mapIndexed{i,v->if(i==index)item else v});edit=null},modifier=Modifier.fillMaxWidth()){Text("Save")}
+  OutlinedButton(onClick={edit=null}){Text("Cancel")}
+ } else {
+  Text(records.size.toString()+" SAVED RECORDS",color=teal)
+  Button(onClick={draft=List(labels.size){i->if(!battery&&i in 2..3 || battery&&i==5)"0" else ""};edit=-1},modifier=Modifier.fillMaxWidth()){Text(if(battery)"+ Add battery" else "+ Add spare part")}
+  if(records.isEmpty()) Text("No records yet.")
+  records.forEachIndexed { index,item ->
+   Card(colors=CardDefaults.cardColors(containerColor=panel)){
+    Column(Modifier.fillMaxWidth().padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+     Text(item[0],fontSize=22.sp,fontWeight=FontWeight.Bold)
+     if(battery){
+      Text(listOf(item[1],item[2].takeIf{it.isNotBlank()}?.plus("S") ?: "",item[3].takeIf{it.isNotBlank()}?.plus(" mAh") ?: "").filter{it.isNotBlank()}.joinToString(" • "),color=teal)
+      Text("Cycles: "+item[5].ifBlank{"0"}+" • "+item[6].ifBlank{"Not assessed"})
+      Text("Aircraft: "+(fleet.firstOrNull{it.id==item[7]}?.values?.get(0) ?: "Unassigned"))
+      if(item[1] in listOf("LiPo","LiHV")) item[2].toIntOrNull()?.let{cells->Text("Typical storage target: "+String.format(java.util.Locale.US,"%.2f",cells*3.8)+" V (3.8 V/cell). Follow pack manufacturer guidance.",fontSize=12.sp)}
+      OutlinedButton(onClick={val n=item[5].toIntOrNull()?:0;if(n<Int.MAX_VALUE)persist(records.mapIndexed{i,v->if(i==index)v.toMutableList().apply{set(5,(n+1).toString())} else v})}){Text("+ Log charge cycle")}
+     } else {
+      val qty=item[2].toIntOrNull()?:0
+      val low=item[3].toIntOrNull()?:0
+      Text(item[1]+" • Quantity: "+qty,color=teal)
+      if(qty<=low)Text("LOW STOCK",color=MaterialTheme.colorScheme.error,fontWeight=FontWeight.Bold)
+      Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+       OutlinedButton(enabled=qty>0,onClick={persist(records.mapIndexed{i,v->if(i==index)v.toMutableList().apply{set(2,(qty-1).toString())} else v})}){Text("− 1")}
+       OutlinedButton(enabled=qty<Int.MAX_VALUE,onClick={persist(records.mapIndexed{i,v->if(i==index)v.toMutableList().apply{set(2,(qty+1).toString())} else v})}){Text("+ 1")}
+      }
+     }
+     Row { TextButton(onClick={draft=item;edit=index}){Text("View / edit")};TextButton(onClick={remove=index}){Text("Delete",color=MaterialTheme.colorScheme.error)} }
+    }
+   }
+  }
+ }
+ if(remove!=null) AlertDialog(onDismissRequest={remove=null},title={Text("Delete record?")},text={Text("This permanently removes this record.")},confirmButton={TextButton(onClick={persist(records.filterIndexed{i,_->i!=remove});remove=null}){Text("Delete")}},dismissButton={TextButton(onClick={remove=null}){Text("Cancel")}})
 }
