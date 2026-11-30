@@ -1,0 +1,45 @@
+name: Android APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+concurrency:
+  group: android-release
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Build APK
+        run: gradle :app:assembleDebug
+      - name: Restore or create development signing key
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p signing
+          if ! gh release download development-signing --pattern development.jks --dir signing; then
+            keytool -genkeypair -keystore signing/development.jks -storepass android -keypass android -alias dronecommand -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Drone Command Development"
+            gh release create development-signing signing/development.jks --title "Development signing key (public, testing only)" --prerelease --notes "Public test key. Not suitable for production distribution."
+          fi
+      - name: Sign test APK
+        run: |
+          SDK_TOOLS="$ANDROID_HOME/build-tools/35.0.0"
+          "$SDK_TOOLS/zipalign" -f 4 app/build/outputs/apk/debug/app-debug.apk aligned.apk
+          "$SDK_TOOLS/apksigner" sign --ks signing/development.jks --ks-key-alias dronecommand --ks-pass pass:android --key-pass pass:android --out DroneCommand.apk aligned.apk
+          "$SDK_TOOLS/apksigner" verify DroneCommand.apk
+      - name: Publish direct APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="build-${GITHUB_RUN_NUMBER}"
+          gh release create "$TAG" DroneCommand.apk --title "Drone Command build ${GITHUB_RUN_NUMBER}" --notes "Development APK for testing." --latest
