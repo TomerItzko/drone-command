@@ -1,6 +1,10 @@
 package com.dronecommand.app
 
 import android.os.Bundle
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
+import androidx.activity.compose.BackHandler
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -28,6 +32,9 @@ class MainActivity : ComponentActivity() {
   setContent {
    var page by remember { mutableStateOf("Home") }
    var name by remember { mutableStateOf(prefs.getString("operator", "") ?: "") }
+   var fleet by remember { mutableStateOf(loadFleet(prefs.getString("fleet", "[]") ?: "[]")) }
+   fun saveFleet(items: List<Aircraft>) { fleet=items; prefs.edit().putString("fleet", JSONArray().apply { items.forEach { put(it.json()) } }.toString()).apply() }
+   BackHandler(page != "Home") { page="Home" }
    MaterialTheme(colorScheme = darkColorScheme(primary=teal, background=bg, surface=panel)) {
     Scaffold(containerColor=bg, bottomBar={
      NavigationBar(containerColor=panel) {
@@ -44,10 +51,10 @@ class MainActivity : ComponentActivity() {
        Card(colors=CardDefaults.cardColors(containerColor=panel)) {
         Column(Modifier.fillMaxWidth().padding(20.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
          Text("FLEET OVERVIEW",color=teal,fontSize=12.sp)
-         Text("No aircraft registered",fontSize=23.sp)
+         Text(if(fleet.isEmpty()) "No aircraft registered" else fleet.size.toString()+" aircraft registered",fontSize=23.sp)
          Text("Your aircraft and flight statistics will appear here.")
          Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
-          listOf("Aircraft","Flights","Hours").forEach { label -> Column { Text("0",fontSize=28.sp,fontWeight=FontWeight.Bold);Text(label,fontSize=12.sp) } }
+          listOf("Aircraft","Flights","Hours").forEach { label -> Column { Text(if(label=="Aircraft") fleet.size.toString() else "0",fontSize=28.sp,fontWeight=FontWeight.Bold);Text(label,fontSize=12.sp) } }
          }
         }
        }
@@ -64,10 +71,12 @@ class MainActivity : ComponentActivity() {
          }
         }
        }
+      } else if(page=="Fleet") {
+       FleetScreen(fleet, ::saveFleet)
       } else if(page=="Settings") {
        OutlinedTextField(value=name,onValueChange={name=it;prefs.edit().putString("operator",it).apply()},label={Text("Operator name")},modifier=Modifier.fillMaxWidth())
        Text("Stored only on this device. No location or network permissions.")
-       Text("Version 0.1.0")
+       Text("Version "+packageManager.getPackageInfo(packageName,0).versionName)
       } else {
        Card(colors=CardDefaults.cardColors(containerColor=panel)) {
         Column(Modifier.fillMaxWidth().padding(20.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
@@ -79,6 +88,73 @@ class MainActivity : ComponentActivity() {
        OutlinedButton(onClick={page="Home"}) { Text("Back to dashboard") }
       }
      }
+    }
+   }
+  }
+ }
+}
+
+private val fields = listOf("Aircraft name","Configuration","Manufacturer / model","Serial number","Takeoff weight (kg)","Wingspan (cm)","Motor model","Motor KV","Propellers","ESC model","Flight controller","Battery configuration","Notes")
+private data class Aircraft(val id:String, val values:List<String>) {
+ fun json()=JSONObject().put("id",id).put("values",JSONArray(values))
+}
+private fun loadFleet(raw:String):List<Aircraft> = runCatching {
+ val arr=JSONArray(raw)
+ List(arr.length()) { i ->
+  val obj=arr.getJSONObject(i)
+  val v=obj.getJSONArray("values")
+  Aircraft(obj.getString("id"),List(fields.size){v.optString(it,"")})
+ }
+}.getOrDefault(emptyList())
+
+@Composable
+private fun FleetScreen(fleet:List<Aircraft>, save:(List<Aircraft>)->Unit) {
+ var selected by remember { mutableStateOf<String?>(null) }
+ var editing by remember { mutableStateOf(false) }
+ var draft by remember { mutableStateOf(List(fields.size){""}) }
+ var deleting by remember { mutableStateOf(false) }
+ val aircraft=fleet.firstOrNull{it.id==selected}
+ BackHandler(editing || selected!=null) { if(editing) editing=false else selected=null }
+ if(editing) {
+  Text(if(aircraft==null) "REGISTER AIRCRAFT" else "EDIT AIRCRAFT",color=teal,fontWeight=FontWeight.Bold)
+  fields.forEachIndexed { i,label ->
+   OutlinedTextField(value=draft[i],onValueChange={ value -> draft=draft.toMutableList().apply{set(i,value)} },label={Text(label)},modifier=Modifier.fillMaxWidth(),singleLine=i!=fields.lastIndex)
+  }
+  val valid=draft[0].isNotBlank() && listOf(4,5,7).all { i -> draft[i].isBlank() || draft[i].toDoubleOrNull()?.let{it.isFinite() && it>0}==true }
+  Text("Name required. Numeric specifications must be positive numbers.",fontSize=12.sp)
+  Button(enabled=valid,modifier=Modifier.fillMaxWidth(),onClick={
+   val item=Aircraft(aircraft?.id ?: UUID.randomUUID().toString(),draft.map{it.trim()})
+   save(if(aircraft==null) fleet+item else fleet.map{if(it.id==item.id)item else it})
+   selected=item.id;editing=false
+  }) { Text("Save aircraft") }
+  OutlinedButton(onClick={editing=false}) { Text("Cancel") }
+ } else if(aircraft!=null) {
+  Text(aircraft.values[0],fontSize=26.sp,fontWeight=FontWeight.Bold)
+  Text(aircraft.values[1].ifBlank{"Configuration unspecified"},color=teal)
+  Card(colors=CardDefaults.cardColors(containerColor=panel)) {
+   Column(Modifier.fillMaxWidth().padding(18.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+    fields.drop(2).forEachIndexed { i,label ->
+     Text(label.uppercase(),fontSize=11.sp,color=teal)
+     Text(aircraft.values[i+2].ifBlank{"Not recorded"})
+     HorizontalDivider(color=Color(0xFF293844))
+    }
+   }
+  }
+  Button(onClick={draft=aircraft.values;editing=true},modifier=Modifier.fillMaxWidth()) { Text("Edit aircraft") }
+  OutlinedButton(onClick={deleting=true}) { Text("Delete aircraft",color=MaterialTheme.colorScheme.error) }
+  TextButton(onClick={selected=null}) { Text("Back to fleet") }
+  if(deleting) AlertDialog(onDismissRequest={deleting=false},title={Text("Delete aircraft?")},text={Text("This removes the saved aircraft profile.")},confirmButton={TextButton(onClick={save(fleet.filter{it.id!=aircraft.id});selected=null;deleting=false}){Text("Delete")}},dismissButton={TextButton(onClick={deleting=false}){Text("Cancel")}})
+ } else {
+  Text(fleet.size.toString()+" REGISTERED AIRCRAFT",color=teal,fontSize=12.sp)
+  Button(onClick={selected=null;draft=List(fields.size){""};editing=true},modifier=Modifier.fillMaxWidth()) { Text("+ Register aircraft") }
+  if(fleet.isEmpty()) Text("Your fleet is empty. Register your first aircraft to get started.")
+  fleet.forEach { item ->
+   Card(Modifier.fillMaxWidth().clickable{selected=item.id},colors=CardDefaults.cardColors(containerColor=panel)) {
+    Column(Modifier.padding(18.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+     Text(item.values[0],fontSize=22.sp,fontWeight=FontWeight.Bold)
+     Text(item.values[1].ifBlank{"Aircraft"}+"  •  "+item.values[4].let{if(it.isBlank())"Weight not set" else it+" kg"},color=teal)
+     Text(item.values[10].ifBlank{"Flight controller not set"},fontSize=13.sp)
+     Text("VIEW PROFILE  ›",fontSize=12.sp,color=teal)
     }
    }
   }
