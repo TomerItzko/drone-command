@@ -55,6 +55,8 @@ class MainActivity : ComponentActivity() {
          Text("FLEET OVERVIEW",color=teal,fontSize=12.sp)
          Text(if(fleet.isEmpty()) "No aircraft registered" else fleet.size.toString()+" aircraft registered",fontSize=23.sp)
          Text("Your aircraft and flight statistics will appear here.")
+         val due=readService(prefs).count{serviceStatus(it) in listOf("OVERDUE","DUE TODAY","DUE SOON")}
+         if(due>0) TextButton(onClick={page="Maintenance"}){Text("$due maintenance reminders",color=teal)}
          Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
           listOf("Aircraft","Flights","Hours").forEach { label -> Column { Text(if(label=="Aircraft") fleet.size.toString() else "0",fontSize=28.sp,fontWeight=FontWeight.Bold);Text(label,fontSize=12.sp) } }
          }
@@ -73,6 +75,8 @@ class MainActivity : ComponentActivity() {
          }
         }
        }
+      } else if(page=="Maintenance") {
+       MaintenanceScreen(prefs,fleet)
       } else if(page=="Batteries" || page=="Inventory") {
        key(page) { StockScreen(page,prefs,fleet) }
       } else if(page=="Fleet") {
@@ -254,4 +258,88 @@ private fun StockScreen(page:String,prefs:android.content.SharedPreferences,flee
   }
  }
  if(remove!=null) AlertDialog(onDismissRequest={remove=null},title={Text("Delete record?")},text={Text("This permanently removes this record.")},confirmButton={TextButton(onClick={persist(records.filterIndexed{i,_->i!=remove});remove=null}){Text("Delete")}},dismissButton={TextButton(onClick={remove=null}){Text("Cancel")}})
+}
+
+private fun readService(prefs:android.content.SharedPreferences):List<List<String>> = runCatching {
+ val arr=JSONArray(prefs.getString("service_v1","[]") ?: "[]")
+ List(arr.length()){i->val row=arr.getJSONArray(i);List(8){row.optString(it,"")}}
+}.getOrDefault(emptyList())
+private fun serviceStatus(row:List<String>):String {
+ val due=runCatching{java.time.LocalDate.parse(row[4])}.getOrNull() ?: return "NO REMINDER"
+ val days=java.time.temporal.ChronoUnit.DAYS.between(java.time.LocalDate.now(),due)
+ return when {days<0->"OVERDUE";days==0L->"DUE TODAY";days<=7->"DUE SOON";else->"SCHEDULED"}
+}
+@Composable
+private fun MaintenanceScreen(prefs:android.content.SharedPreferences,fleet:List<Aircraft>) {
+ var records by remember {mutableStateOf(readService(prefs))}
+ fun save(items:List<List<String>>){records=items;prefs.edit().putString("service_v1",JSONArray().apply{items.forEach{put(JSONArray(it))}}.toString()).apply()}
+ var edit by remember {mutableStateOf<Int?>(null)}
+ var draft by remember {mutableStateOf(List(8){""})}
+ var menu by remember {mutableStateOf(-1)}
+ var deleting by remember {mutableStateOf<Int?>(null)}
+ var filter by remember {mutableStateOf("All")}
+ val today=java.time.LocalDate.now().toString()
+ fun aircraftName(id:String)=fleet.firstOrNull{it.id==id}?.values?.get(0) ?: if(id.isBlank())"Unassigned" else "Removed aircraft"
+ BackHandler(edit!=null){edit=null}
+ if(edit!=null){
+  Text("SERVICE RECORD",color=teal)
+  val labels=listOf("Aircraft","Service task","Category","Last completed","Next due date","Interval (days)","Notes","ID")
+  val help=listOf("Choose the aircraft this service applies to.","Describe the task, e.g. inspect propellers.","Choose the type of maintenance.","Date work was completed, YYYY-MM-DD. Leave blank if not done.","Optional reminder date, YYYY-MM-DD.","Optional repeat interval in days. Used when marking work complete.","Record findings, repairs, parts replaced or other details.","")
+  (0..6).forEach{i->
+   if(i==0||i==2){
+    Text(labels[i],color=teal)
+    val options=if(i==0)listOf("")+fleet.map{it.id} else listOf("Inspection","Repair","Replacement","Cleaning","Firmware","Other")
+    Box{
+     OutlinedButton(onClick={menu=i},modifier=Modifier.fillMaxWidth()){Text((if(i==0)aircraftName(draft[i]) else draft[i].ifBlank{"Choose category"})+" ▾")}
+     DropdownMenu(expanded=menu==i,onDismissRequest={menu=-1}){options.forEach{v->DropdownMenuItem(text={Text(if(i==0)aircraftName(v) else v)},onClick={draft=draft.toMutableList().apply{set(i,v)};menu=-1})}}
+    }
+    Text(help[i],fontSize=12.sp)
+   }else{
+    OutlinedTextField(value=draft[i],onValueChange={v->draft=draft.toMutableList().apply{set(i,v)}},label={Text(labels[i])},supportingText={Text(help[i])},modifier=Modifier.fillMaxWidth(),keyboardOptions=KeyboardOptions(keyboardType=if(i==5)KeyboardType.Number else KeyboardType.Text))
+   }
+  }
+  val valid=draft[1].isNotBlank() && listOf(3,4).all{i->draft[i].isBlank()||runCatching{java.time.LocalDate.parse(draft[i])}.isSuccess} && (draft[5].isBlank()||draft[5].toIntOrNull()?.let{it in 1..36500}==true)
+  Button(enabled=valid,modifier=Modifier.fillMaxWidth(),onClick={
+   val index=edit ?: -1
+   val item=draft.map{it.trim()}.toMutableList()
+   if(item[7].isBlank())item[7]=UUID.randomUUID().toString()
+   save(if(index<0)records+listOf(item) else records.mapIndexed{i,v->if(i==index)item else v});edit=null
+  }){Text("Save service record")}
+  OutlinedButton(onClick={edit=null}){Text("Cancel")}
+ }else{
+  val due=records.count{serviceStatus(it) in listOf("OVERDUE","DUE TODAY","DUE SOON")}
+  Text("$due UPCOMING OR OVERDUE • ${records.size} RECORDS",color=teal)
+  Text("Reminders appear here and on the home dashboard. Follow your aircraft manufacturer's maintenance schedule.",fontSize=12.sp)
+  Button(onClick={draft=List(8){""};edit=-1},modifier=Modifier.fillMaxWidth()){Text("+ Add maintenance task")}
+  Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){listOf("All","Due","History").forEach{v->FilterChip(selected=filter==v,onClick={filter=v},label={Text(v)})}}
+  val history=runCatching{val arr=JSONArray(prefs.getString("service_history","[]") ?: "[]");List(arr.length()){arr.getJSONArray(it)}}.getOrDefault(emptyList())
+  if(filter=="History"){
+   if(history.isEmpty())Text("No completed service yet.")
+   history.asReversed().forEach{h->Card(colors=CardDefaults.cardColors(containerColor=panel)){Column(Modifier.fillMaxWidth().padding(16.dp)){Text(h.optString(0),fontWeight=FontWeight.Bold);Text(h.optString(1)+" • "+h.optString(2));Text(h.optString(3))}}}
+  }else{
+   val visible=records.withIndex().filter{filter=="All"||serviceStatus(it.value) in listOf("OVERDUE","DUE TODAY","DUE SOON")}
+   if(visible.isEmpty())Text("No maintenance tasks to display.")
+   visible.forEach{(index,item)->
+    val status=serviceStatus(item)
+    Card(colors=CardDefaults.cardColors(containerColor=panel)){Column(Modifier.fillMaxWidth().padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+     Text(item[1],fontSize=22.sp,fontWeight=FontWeight.Bold)
+     Text(aircraftName(item[0])+" • "+item[2].ifBlank{"General"})
+     Text(status,color=if(status=="OVERDUE"||status=="DUE TODAY")MaterialTheme.colorScheme.error else teal)
+     Text("Last completed: "+item[3].ifBlank{"Not recorded"})
+     Text("Next due: "+item[4].ifBlank{"Not scheduled"})
+     if(item[5].isNotBlank())Text("Repeat every "+item[5]+" days")
+     if(item[6].isNotBlank())Text(item[6])
+     Button(onClick={
+      val arr=runCatching{JSONArray(prefs.getString("service_history","[]") ?: "[]")}.getOrDefault(JSONArray())
+      arr.put(JSONArray(listOf(item[1],aircraftName(item[0]),today,item[6])))
+      prefs.edit().putString("service_history",arr.toString()).apply()
+      val next=item[5].toLongOrNull()?.let{java.time.LocalDate.now().plusDays(it).toString()} ?: ""
+      save(records.mapIndexed{i,v->if(i==index)v.toMutableList().apply{set(3,today);set(4,next)} else v})
+     },modifier=Modifier.fillMaxWidth()){Text("Mark completed")}
+     Row{TextButton(onClick={draft=item;edit=index}){Text("Edit")};TextButton(onClick={deleting=index}){Text("Delete",color=MaterialTheme.colorScheme.error)}}
+    }}
+   }
+  }
+ }
+ if(deleting!=null)AlertDialog(onDismissRequest={deleting=null},title={Text("Delete maintenance task?")},text={Text("Completed service history will be retained.")},confirmButton={TextButton(onClick={save(records.filterIndexed{i,_->i!=deleting});deleting=null}){Text("Delete")}},dismissButton={TextButton(onClick={deleting=null}){Text("Cancel")}})
 }
